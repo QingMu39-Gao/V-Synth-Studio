@@ -4,6 +4,7 @@
 //! keeps the app dependency-free. The device is opened per file and closed
 //! again, so only one clip plays at a time.
 
+#[cfg(windows)]
 use std::path::Path;
 
 #[cfg(windows)]
@@ -149,7 +150,7 @@ mod unsupported {
 }
 
 #[cfg(not(windows))]
-pub use unsupported::{close, mode, play, playing, position_ms, stop};
+pub use unsupported::{close, mode, open, play, playing, position_ms, stop};
 
 #[cfg(all(test, windows))]
 mod tests {
