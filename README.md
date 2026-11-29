@@ -11,7 +11,16 @@ other checkout; all source, assets, and data it needs live here.
 
 - Rust with edition 2024 support
 - Windows 10/11 with the WebView2 Runtime (Text PV and media preview)
-- Linux and macOS are not yet verified
+- Linux: the build compiles and the test suite passes on X11 with the
+  native packages below (the app itself is not yet verified on Linux);
+  macOS is not yet verified
+
+On Linux, building requires the native libraries the windowing and web
+crates link against:
+
+```bash
+sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libxkbcommon-x11-dev
+```
 
 Node.js and Python are not required.
 
