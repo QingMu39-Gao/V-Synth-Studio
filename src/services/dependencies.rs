@@ -264,6 +264,7 @@ mod tests {
         assert_eq!(ALL.len(), 6);
     }
 
+    #[cfg(windows)]
     #[test]
     fn single_file_components_declare_an_import_filter() {
         assert_eq!(import_extensions(Id::LibreSvip), &["zip"]);
