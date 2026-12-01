@@ -23,12 +23,11 @@ component governed by Microsoft's distribution terms.
 
 | Component                               | License                              |
 |-----------------------------------------|--------------------------------------|
-| gpui-kit 0.8                            | Apache-2.0                           |
-| gpui-webview 0.8                        | Apache-2.0                           |
-| GPUI / gpui-base 0.8                    | Apache-2.0                           |
-| gpui-component 0.8                      | Apache-2.0                           |
-| gpui-pre-windows 0.3.9 (vendored patch) | Apache-2.0                           |
-| wry / lb-wry 0.53.3                     | Apache-2.0 OR MIT                    |
+| gpui-kit 0.12                           | Apache-2.0                           |
+| gpui-webview 0.12                       | Apache-2.0                           |
+| GPUI / gpui-base 0.12                   | Apache-2.0                           |
+| gpui-component 0.12                     | Apache-2.0                           |
+| wry 0.57                                | Apache-2.0 OR MIT                    |
 | open 5                                  | MIT                                  |
 | rfd 0.16                                | MIT                                  |
 | urlencoding 2.1                         | MIT                                  |

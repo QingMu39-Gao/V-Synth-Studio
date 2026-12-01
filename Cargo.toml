@@ -7,8 +7,8 @@ edition = "2024"
 async-channel = "2"
 encoding_rs = "0.8"
 flate2 = "1"
-gpui-kit = "0.8.0"
-gpui-webview = "0.8.0"
+gpui-kit = "0.12.0"
+gpui-webview = "0.12.0"
 open = "5"
 rfd = "0.16"
 serde = { version = "1", features = ["derive"] }
@@ -16,15 +16,8 @@ serde_json = "1"
 sha2 = "0.11"
 ureq = "3"
 urlencoding = "2"
-wry = { version = "0.53.3", package = "lb-wry" }
+wry = "0.57.4"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-# Windows: GPUI's DirectComposition target must sit below native child windows,
-# otherwise the Wry/WebView2 child is painted behind the GPUI surface (white page).
-# Only one line differs from gpui-pre-windows 0.3.9; drop this when upstream allows
-# choosing the target order.
-[patch.crates-io]
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 
 [profile.release]
 codegen-units = 1
