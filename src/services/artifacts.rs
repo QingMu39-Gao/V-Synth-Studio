@@ -14,6 +14,12 @@ use crate::services::jobs::JobContext;
 
 const CACHE_DIR: &str = "data/cache/artifacts";
 
+// The ALL table declaring every variant is Windows-only, so on other
+// targets only the test module constructs variants.
+#[cfg_attr(
+    not(all(target_os = "windows", target_arch = "x86_64", not(test))),
+    allow(dead_code)
+)]
 #[derive(Debug, Clone, Copy)]
 pub enum ArtifactKind {
     Zip { strip_prefix: &'static str },
