@@ -529,16 +529,21 @@ fn terminate(child: &mut Child) {
 }
 
 /// Split the leading `... (default): ` prompt out of the byte buffer and return
-/// the question text with its bracketed default.
+/// the question text with its default; an empty default means "press Enter".
+/// The prompt always ends `): ` — requiring that trailing space keeps prose
+/// from matching.
 fn extract_prompt(buffer: &[u8]) -> Option<(String, String, usize)> {
     let colon = buffer.windows(2).position(|window| window == b"):")?;
-    let open = buffer[..colon].iter().rposition(|byte| *byte == b'(')?;
-    let default = std::str::from_utf8(&buffer[open + 1..colon]).ok()?.trim();
-    if default.is_empty() {
+    if buffer.get(colon + 2) != Some(&b' ') {
         return None;
     }
+    let open = buffer[..colon].iter().rposition(|byte| *byte == b'(')?;
+    let default = std::str::from_utf8(&buffer[open + 1..colon])
+        .ok()?
+        .trim()
+        .to_string();
     let question = String::from_utf8_lossy(&buffer[..colon + 2]).into_owned();
-    Some((question, default.to_string(), colon + 2))
+    Some((question, default, colon + 3))
 }
 
 #[cfg(test)]
@@ -551,13 +556,24 @@ mod tests {
             extract_prompt(b"1. Import volume [y/n] (y): ").unwrap();
         assert_eq!(default, "y");
         assert!(question.ends_with("(y):"));
-        assert!(consumed <= 33);
+        assert!(consumed <= 34);
         let (question, default, consumed) =
             extract_prompt(b"4. Encoding [UTF-8/GBK] (utf-8): ").unwrap();
         assert_eq!(default, "utf-8");
         assert!(question.contains("Encoding"));
-        assert!(consumed <= 45);
+        assert!(consumed <= 46);
         assert!(extract_prompt(b"4. Encoding [UTF-8/GBK] ").is_none());
+    }
+
+    #[test]
+    fn extracts_empty_default_prompts() {
+        // LibreSVIP asks free-form fields with an empty default; pressing
+        // Enter accepts it. This shape must match too, or the child process
+        // stalls until the job timeout.
+        let (question, default, consumed) = extract_prompt(b"Singer name (): ").unwrap();
+        assert_eq!(default, "");
+        assert_eq!(question, "Singer name ():");
+        assert_eq!(consumed, b"Singer name (): ".len());
     }
 
     #[test]
