@@ -80,31 +80,61 @@ fn yes_no(value: bool) -> String {
 }
 
 /// Keyword in the prompt text → the answer this option implies. The prompt set
-/// changes with the input and output format, so anything unmatched keeps its
-/// bracketed default.
-type Rule = (&'static str, fn(&Options) -> String);
+/// changes with the input and output format and with the CLI locale, so every
+/// rule carries both translations and anything unmatched keeps its default.
+type Rule = (&'static str, &'static str, fn(&Options) -> String);
 
 const RULES: &[Rule] = &[
-    ("音量包络", |o| yes_no(o.volume_envelope)),
-    ("力度包络", |o| yes_no(o.dynamics_envelope)),
-    ("音高曲线", |o| yes_no(o.pitch_curve)),
-    ("伴奏轨", |o| yes_no(o.accompaniment)),
-    ("性别包络", |o| yes_no(o.gender_envelope)),
-    ("气声包络", |o| yes_no(o.breath_envelope)),
-    ("即时音高", |o| yes_no(o.follow_pitch_mode)),
-    ("音高信息输入模式", |o| o.pitch_mode.clone()),
-    ("换气音符", |o| o.breath_note.clone()),
-    ("音符组", |o| o.note_group.clone()),
-    ("音高变调", |o| yes_no(o.transpose)),
-    ("工程缩放", |o| yes_no(o.scale)),
-    ("歌词发音转换", |o| yes_no(o.lyrics_pron)),
-    ("无声间隙", |o| yes_no(o.remove_short)),
-    ("替换歌词", |o| yes_no(o.replace_lyrics)),
-    ("音高变化量", |o| o.semitones.to_string()),
-    ("缩放系数", |o| o.scale_factor.clone()),
-    ("VSQX文件版本", |o| o.vsqx_version.clone()),
-    ("美化XML", |o| yes_no(o.pretty_xml)),
-    ("默认语言", |o| o.language.clone()),
+    ("音量包络", "Import dynamics envelope", |o| {
+        yes_no(o.volume_envelope)
+    }),
+    ("力度包络", "Import strength envelope", |o| {
+        yes_no(o.dynamics_envelope)
+    }),
+    ("音高曲线", "Import pitch curve", |o| {
+        yes_no(o.pitch_curve)
+    }),
+    ("伴奏轨", "Import instrumental tracks", |o| {
+        yes_no(o.accompaniment)
+    }),
+    ("性别包络", "Import gender envelope", |o| {
+        yes_no(o.gender_envelope)
+    }),
+    ("气声包络", "Import breath envelope", |o| {
+        yes_no(o.breath_envelope)
+    }),
+    ("即时音高", "instant pitch mode", |o| {
+        yes_no(o.follow_pitch_mode)
+    }),
+    ("音高信息输入模式", "Pitch input mode", |o| {
+        o.pitch_mode.clone()
+    }),
+    ("换气音符", "The way to handle breath notes", |o| {
+        o.breath_note.clone()
+    }),
+    ("音符组", "The way to handle note groups", |o| {
+        o.note_group.clone()
+    }),
+    ("音高变调", "Pitch Shift", |o| yes_no(o.transpose)),
+    ("工程缩放", "Project Zoom", |o| yes_no(o.scale)),
+    ("歌词发音转换", "Pronounciation Conversion", |o| {
+        yes_no(o.lyrics_pron)
+    }),
+    ("无声间隙", "Remove Short Silences", |o| {
+        yes_no(o.remove_short)
+    }),
+    ("替换歌词", "Replace lyrics", |o| {
+        yes_no(o.replace_lyrics)
+    }),
+    ("音高变化量", "Key transition of pitch", |o| {
+        o.semitones.to_string()
+    }),
+    ("缩放系数", "Zoom factor", |o| o.scale_factor.clone()),
+    ("VSQX文件版本", "VSQX Version", |o| {
+        o.vsqx_version.clone()
+    }),
+    ("美化XML", "Pretty XML", |o| yes_no(o.pretty_xml)),
+    ("默认语言", "Default language", |o| o.language.clone()),
 ];
 
 /// VSQX export crashes on parameter curves, so the four envelope imports are
@@ -151,9 +181,8 @@ fn for_target(options: &Options, output: &Path) -> (Options, Vec<&'static str>) 
 fn answer_for(question: &str, default: &str, options: &Options) -> String {
     RULES
         .iter()
-        .find(|(keyword, _)| question.contains(keyword))
-        .map(|(_, answer)| answer(options))
-        .filter(|answer| !answer.is_empty())
+        .find(|(zh, en, _)| question.contains(*zh) || question.contains(*en))
+        .map(|(_, _, answer)| answer(options))
         .unwrap_or_else(|| default.to_string())
 }
 
@@ -603,6 +632,20 @@ mod tests {
         let (question, default, _) =
             extract_prompt("4. 歌词编码 [utf-8/gbk] (utf-8): ".as_bytes()).unwrap();
         assert_eq!(answer_for(&question, &default, &options), "utf-8");
+        // English-locale prompts must match the same rules.
+        let (question, default, _) =
+            extract_prompt(b"1. Import dynamics envelope [y/n] (y): ").unwrap();
+        assert_eq!(answer_for(&question, &default, &options), "n");
+        let (question, default, _) =
+            extract_prompt(b"7. Pitch input mode [full/vibrato/plain] (plain): ").unwrap();
+        assert_eq!(answer_for(&question, &default, &options), "full");
+        let (question, default, _) = extract_prompt(b"Key transition of pitch (0): ").unwrap();
+        assert_eq!(answer_for(&question, &default, &options), "3");
+        let (question, default, _) = extract_prompt(b"Default language (4): ").unwrap();
+        assert_eq!(answer_for(&question, &default, &options), "1");
+        // An empty default has no rule, so the answer is the bare Enter value.
+        let (question, default, _) = extract_prompt(b"Singer name (): ").unwrap();
+        assert_eq!(answer_for(&question, &default, &options), "");
     }
 
     #[test]
