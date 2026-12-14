@@ -37050,6 +37050,10 @@ function loadLrc(text) {
   const n = J.parseLyrics(P.lyrics).lines.filter(l => l.lrc != null).length;
   toast(`已读取 LRC（带时间 ${n} 行 · 可用“撤销”恢复）`);
 }
+/* lyric text replaced wholesale: per-line manual times of the old text point at the wrong lines now */
+function clearLineTimes() {
+  S.project.timing.lineTimes = {};
+}
 function saveLrc() {
   const R = exportRangeLines(), r = exportRange();
   const txt = J.lrcText(S.project, S.plan.lines, R ? { from: R.from, to: R.to, t0: r.t0 } : null);
@@ -38053,6 +38057,12 @@ function bind() {
       S.project = np;
       // another project: undo and 前の案 / 次の案 belonged to the old one
       ED.undo = []; ED.redo = []; H.list = []; H.i = -1;
+      // another project: the loaded song belongs to the old one too, and a stale
+      // buffer would silently ride along into exports and beat sync
+      audioSeq++;
+      S.audio = null; if ($('audioFile')) $('audioFile').value = '';
+      if (J.forgetSong) await J.forgetSong();
+      $('audioName').textContent = audioNameDefault;
       syncUI(); replan(); restoreFonts(); commit(); updateEditBtns(); flushSave();
     }
     catch (err) { showMsg('无法打开项目'); setTimeout(() => showMsg(null), 2500); }
@@ -38190,7 +38200,7 @@ function boot() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 J.ui = S;
 // hooks for hosts that embed the app (the After Effects CEP panel)
-J.uiApi = { toast, replan, syncUI, pause, seek, flushSave, loadAudioFile, restartPreview, exportRange, exportRangeLines };
+J.uiApi = { toast, replan, syncUI, pause, seek, flushSave, loadAudioFile, restartPreview, exportRange, exportRangeLines, clearLineTimes };
 })();
 
 </script>
