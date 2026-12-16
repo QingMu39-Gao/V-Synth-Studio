@@ -31,10 +31,26 @@ fn site_packages() -> PathBuf {
     runtime_dir().join("Lib").join("site-packages")
 }
 
+/// Presence of the marker written at the end of [`ensure`] distinguishes a
+/// complete runtime from one interrupted mid-extraction (files exist, imports
+/// fail).
 pub fn ready() -> bool {
-    exe().is_file()
-        && site_packages().join("numpy").is_dir()
-        && site_packages().join("onnxruntime").is_dir()
+    runtime_dir().join("python310._pth").is_file()
+        && exe().is_file()
+        && site_packages().join("numpy").join("__init__.py").is_file()
+        && site_packages()
+            .join("onnxruntime")
+            .join("capi")
+            .read_dir()
+            .map(|entries| {
+                entries.filter_map(Result::ok).any(|entry| {
+                    matches!(
+                        entry.path().extension().and_then(|e| e.to_str()),
+                        Some("dll" | "pyd")
+                    )
+                })
+            })
+            .unwrap_or(false)
 }
 
 pub fn ensure(ctx: &JobContext, base: f32, span: f32) -> Result<(), String> {

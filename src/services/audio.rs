@@ -107,22 +107,43 @@ pub fn probe(input: &Path) -> Result<AudioInfo, String> {
         .output()
         .map_err(|error| format!("启动 ffmpeg 失败：{error}"))?;
     let text = String::from_utf8_lossy(&output.stderr);
-    parse_probe(&text).ok_or_else(|| {
+    let mut info = parse_probe(&text).ok_or_else(|| {
         let detail = text
             .lines()
             .rev()
             .find(|line| !line.trim().is_empty())
             .unwrap_or("无法读取媒体信息");
         format!("无法读取音频信息：{detail}")
-    })
+    })?;
+    if info.duration <= 0.0 {
+        // "Duration: N/A" (WebM and unseekable streams) only resolves after a
+        // full decode pass.
+        let measured = quiet_command(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-nostdin", "-i"])
+            .arg(input)
+            .args(["-f", "null", "-"])
+            .output()
+            .map_err(|error| format!("启动 ffmpeg 失败：{error}"))?;
+        let report = String::from_utf8_lossy(&measured.stderr);
+        info.duration = report
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Duration: "))
+            .and_then(|value| value.split(',').next())
+            .and_then(parse_timestamp)
+            .unwrap_or(0.0);
+    }
+    Ok(info)
 }
 
 fn parse_probe(text: &str) -> Option<AudioInfo> {
+    // WebM/streams often print "Duration: N/A"; the stream line still parses,
+    // so only duration is allowed to stay missing here.
     let duration = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("Duration: "))
         .and_then(|value| value.split(',').next())
-        .and_then(parse_timestamp)?;
+        .filter(|value| !value.contains("N/A"))
+        .and_then(parse_timestamp);
     let stream = text
         .lines()
         .find(|line| line.contains("Stream #") && line.contains("Audio: "))?;
@@ -152,7 +173,7 @@ fn parse_probe(text: &str) -> Option<AudioInfo> {
             .unwrap_or(2)
     };
     Some(AudioInfo {
-        duration,
+        duration: duration.unwrap_or(0.0),
         sample_rate,
         channels,
         codec,
@@ -184,6 +205,8 @@ fn waveform_with(
             "-nostdin",
             "-i",
             input.to_string_lossy().as_ref(),
+            "-map",
+            "0:a:0",
             "-vn",
             "-ac",
             "1",
@@ -481,6 +504,18 @@ mod tests {
         assert_eq!(info.sample_rate, 44100);
         assert_eq!(info.channels, 1);
         assert_eq!(info.codec, "pcm_s16le");
+    }
+
+    #[test]
+    fn parses_probe_output_with_unknown_duration() {
+        // WebM reports "Duration: N/A" until fully decoded; the rest of the
+        // probe must still succeed.
+        let text = "Input #0, matroska,webm, from 'test.webm':\n  Duration: N/A, start: 0.000000, bitrate: N/A\n  Stream #0:0: Audio: opus, 48000 Hz, stereo, fltp\n";
+        let info = parse_probe(text).unwrap();
+        assert_eq!(info.duration, 0.0);
+        assert_eq!(info.sample_rate, 48000);
+        assert_eq!(info.channels, 2);
+        assert_eq!(info.codec, "opus");
     }
 
     #[test]

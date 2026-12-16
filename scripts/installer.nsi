@@ -63,7 +63,15 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\V-Synth Studio\Uninstall.lnk"
   RMDir "$SMPROGRAMS\V-Synth Studio"
   Delete "$DESKTOP\V-Synth Studio.lnk"
-  RMDir /r "$INSTDIR"
+
+  ; Only remove what the installer itself wrote; $INSTDIR may be a
+  ; user-chosen directory holding unrelated files.
+  RMDir /r "$INSTDIR\locales"
+  RMDir /r "$INSTDIR\resources"
+  RMDir /r "$INSTDIR\tools"
+  Delete "$INSTDIR\V-Synth-Studio.exe"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
 
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\V-Synth-Studio"
   DeleteRegKey HKCU "Software\V-Synth-Studio"

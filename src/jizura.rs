@@ -89,6 +89,7 @@ pub fn save_bridge_script() -> &'static str {
       send({ type: 'fill', ok: false, got: 0, want: wanted.length, message: 'editor unavailable' });
       return;
     }
+    let clearedTimes = false;
     const write = () => {
       const box = lyricsBox();
       if (!box) return;
@@ -96,6 +97,12 @@ pub fn save_bridge_script() -> &'static str {
       if (setter) setter.call(box, wanted);
       else box.value = wanted;
       box.dispatchEvent(new Event('input', { bubbles: true }));
+      // only on the first write: the old text's per-line manual times point at
+      // the wrong lines, and later retries must not keep clearing fresh ones
+      if (!clearedTimes) {
+        clearedTimes = true;
+        try { window.J?.uiApi?.clearLineTimes?.(); } catch (_) {}
+      }
       try { window.J?.uiApi?.replan?.(); } catch (_) {}
       try { window.J?.uiApi?.flushSave?.(); } catch (_) {}
     };

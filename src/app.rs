@@ -5653,7 +5653,9 @@ impl VSynthApp {
                 "scale-factor",
                 "缩放系数",
                 options.scale_factor.as_str(),
-                &["1/1", "2/1", "1/2", "4/3", "3/4"],
+                &[
+                    "1/1", "2/1", "1/2", "5/3", "3/2", "6/5", "4/5", "3/5", "3/4",
+                ],
                 |o, v| o.scale_factor = v.to_string(),
             ),
             (
