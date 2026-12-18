@@ -1,0 +1,159 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: v-synth-studio-linux-x64
+            path: dist/*-linux-x64.tar.gz
+          - os: windows-latest
+            artifact: v-synth-studio-windows-x64
+            path: |
+              dist/*.zip
+              dist/*-setup.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # wry links webkit2gtk/gtk3; gpui's x11 feature links libxkbcommon-x11.
+      - name: Install native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libxkbcommon-x11-dev
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      # Windows builds the release binary inside build-installer.ps1, below.
+      - name: Build (release)
+        if: runner.os == 'Linux'
+        run: cargo build --release --locked
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup -y --no-progress
+      - name: Build portable ZIP and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: Package tarball
+        if: runner.os == 'Linux'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          name="V-Synth-Studio-$version-linux-x64"
+          stage="dist/$name/V-Synth-Studio"
+          mkdir -p "$stage/bin" "$stage/share/icons/hicolor/256x256/apps"
+          cp target/release/v-synth-studio "$stage/bin/v-synth-studio"
+          cp -r assets "$stage/bin/assets"
+          rm "$stage/bin/assets/icon.ico" "$stage/bin/assets/icon.svg"
+          mkdir -p "$stage/bin/data"
+          cp data/resources.json "$stage/bin/data/resources.json"
+          cp README.md LICENSE "$stage/"
+          cp packaging/v-synth-studio.png \
+            "$stage/share/icons/hicolor/256x256/apps/v-synth-studio.png"
+          tar -czf "dist/$name.tar.gz" -C "dist/$name" V-Synth-Studio
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    # Only a version tag publishes; a branch push or pull request stops at build.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The changelog is the annotated tag's message, so the tag object has
+          # to be present.
+          fetch-depth: 0
+      - name: Read the version and check it matches the tag
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "tag ${{ github.ref_name }} does not match Cargo.toml version $version"
+          }
+          "VSS_VERSION=$version" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+      - name: Read the tag message as the changelog
+        shell: pwsh
+        run: |
+          # Native output is decoded with the console codepage, which mangles a
+          # non-ASCII tag message into mojibake that would ship as the changelog.
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $notes = git tag -l --format='%(contents)' "${{ github.ref_name }}"
+          if (-not $notes.Trim()) {
+            throw "tag ${{ github.ref_name }} carries no release notes; annotate it with the changelog before pushing"
+          }
+          Set-Content -Path release-notes.txt -Value $notes -Encoding utf8
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Collect checksums
+        shell: pwsh
+        run: |
+          $files = @(
+            "dist/V-Synth-Studio-$env:VSS_VERSION-windows-x64-setup.exe",
+            "dist/V-Synth-Studio-$env:VSS_VERSION-windows-x64.zip",
+            "dist/V-Synth-Studio-$env:VSS_VERSION-linux-x64.tar.gz"
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path $file)) { throw "missing artifact: $file" }
+          }
+          # 用户下载后按发布清单核对，所以校验值必须与产物同批生成。
+          $lines = $files | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $_).Hash.ToLower()
+            "$hash  $(Split-Path -Leaf $_)"
+          }
+          Set-Content -Path dist/SHA256SUMS -Value $lines -Encoding ascii
+      - name: Build the manifest for this tag
+        shell: pwsh
+        run: |
+          ./scripts/make-manifest.ps1 `
+            -Url "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/V-Synth-Studio-$env:VSS_VERSION-windows-x64-setup.exe" `
+            -Changelog (Get-Content release-notes.txt -Raw)
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $assets = @(
+            "dist/V-Synth-Studio-$env:VSS_VERSION-windows-x64-setup.exe",
+            "dist/V-Synth-Studio-$env:VSS_VERSION-windows-x64.zip",
+            "dist/V-Synth-Studio-$env:VSS_VERSION-linux-x64.tar.gz",
+            "dist/SHA256SUMS",
+            "dist/vss-gpui-version.json"
+          )
+          if (gh release view $tag 2>$null) {
+            gh release edit $tag --notes-file release-notes.txt
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "V-Synth Studio $env:VSS_VERSION" --notes-file release-notes.txt
+          }

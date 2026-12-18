@@ -31,8 +31,8 @@ pub const ALL: [Info; 6] = [
     Info {
         id: Id::LibreSvip,
         name: "LibreSVIP CLI",
-        version: "2.9.2",
-        size: 37_001_401,
+        version: "2.9.3",
+        size: 40_914_050,
     },
     Info {
         id: Id::Ffmpeg,
@@ -43,8 +43,8 @@ pub const ALL: [Info; 6] = [
     Info {
         id: Id::YtDlp,
         name: "yt-dlp",
-        version: "2026.10.26",
-        size: 23_575_744,
+        version: "2026.12.12",
+        size: 23_676_803,
     },
     Info {
         id: Id::Python,
@@ -113,8 +113,8 @@ pub fn status(id: Id) -> Status {
                 .find(|artifact| artifact.id == artifact_id)
             {
                 Some(artifact) => Status {
-                    ready: artifact.is_installed(&crate::config::app_root()),
-                    location: artifact.executable_path(&crate::config::app_root()),
+                    ready: artifact.is_installed(&crate::config::data_dir()),
+                    location: artifact.executable_path(&crate::config::data_dir()),
                 },
                 None => Status {
                     ready: false,
@@ -136,7 +136,7 @@ pub fn install(id: Id, ctx: &JobContext) -> Result<(), String> {
                 .iter()
                 .find(|artifact| artifact.id == artifact_id)
                 .ok_or_else(|| format!("没有可用的 {} 安装包", info(id).name))?;
-            artifacts::install(artifact, &crate::config::app_root(), ctx)
+            artifacts::install(artifact, &crate::config::data_dir(), ctx)
         }
     }
 }
@@ -156,7 +156,7 @@ pub fn import(id: Id, path: &Path, ctx: &JobContext) -> Result<(), String> {
                 .iter()
                 .find(|artifact| artifact.id == artifact_id(id))
                 .ok_or_else(|| format!("没有可用的 {} 安装包", info(id).name))?;
-            artifacts::install_from_file(artifact, path, &crate::config::app_root(), ctx)
+            artifacts::install_from_file(artifact, path, &crate::config::data_dir(), ctx)
         }
     }
 }
@@ -190,7 +190,7 @@ fn extension_filter(extension: &str) -> &'static [&'static str] {
 /// Everything 删除 takes away: the installed files and the cached archive, so a
 /// later install downloads again instead of silently reusing a stale package.
 pub fn paths(id: Id) -> Vec<PathBuf> {
-    let root = crate::config::app_root();
+    let root = crate::config::data_dir();
     match id {
         Id::Python => vec![python::base_dir()],
         Id::UvrModel => vec![svsep::model_file()],

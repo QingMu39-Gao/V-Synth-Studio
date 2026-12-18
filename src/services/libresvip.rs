@@ -310,7 +310,7 @@ where
         ));
     }
 
-    let root = crate::config::app_root();
+    let root = crate::config::data_dir();
     let cli = cli_path(&root)?;
     progress(Some(0.1), "启动 LibreSVIP");
     let mut command = Command::new(&cli);

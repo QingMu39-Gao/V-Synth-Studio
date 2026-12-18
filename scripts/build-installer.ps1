@@ -11,22 +11,33 @@ if (-not $SkipPackage) {
 
 $cargo = Get-Content "$root/Cargo.toml" -Raw
 $version = [regex]::Match($cargo, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-$stage = Join-Path $root "dist/V-Synth-Studio-$version-windows-x64"
-$setup = Join-Path $root "dist/V-Synth-Studio-$version-windows-x64-setup.exe"
-$candidates = @(
-    (Join-Path $root ".tools/nsis/nsis-3.13/makensis.exe"),
-    "$env:ProgramFiles\NSIS\makensis.exe",
-    "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-)
-$makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $makensis) {
-    $command = Get-Command makensis -ErrorAction SilentlyContinue
-    if ($command) { $makensis = $command.Source }
+if (-not $version) { throw 'cannot read version from Cargo.toml' }
+
+$iscc = @(
+    (Join-Path $root '.tools/innosetup/ISCC.exe'),
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) {
+    $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($command) { $iscc = $command.Source }
 }
-if (-not $makensis) {
-    throw 'makensis not found (portable NSIS or an installed NSIS is required)'
+if (-not $iscc) {
+    throw 'ISCC.exe not found (install Inno Setup 6 or place it under .tools/innosetup)'
 }
 
-& $makensis "/DVERSION=$version" "/DPACKAGE_DIR=$stage" "/DOUTFILE=$setup" "$root/scripts/installer.nsi"
-if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
+$arguments = @("/DAppVersion=$version", "/DOutputDir=dist", "$root/packaging.iss")
+if ($env:VSS_SIGN_CERT_PATH -and $env:VSS_SIGN_CERT_PASSWORD) {
+    # Inno 用 $f 代表待签文件；卸载器由安装器内嵌，所以必须走 SignedUninstaller。
+    $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+    if (-not $signtool) { throw 'signtool.exe not found (install the Windows SDK)' }
+    $sign = "$signtool sign /fd sha256 /td sha256 /tr http://timestamp.digicert.com /f `"$env:VSS_SIGN_CERT_PATH`" /p `"$env:VSS_SIGN_CERT_PASSWORD`" `$f"
+    $arguments = @("/DSIGN=1", "/Svss=$sign") + $arguments
+}
+
+& $iscc @arguments
+if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+
+$setup = Join-Path $root "dist/V-Synth-Studio-$version-windows-x64-setup.exe"
+& "$root/scripts/sign.ps1" -Path $setup
 Write-Output "installer: $setup"

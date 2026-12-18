@@ -1,4 +1,4 @@
-//! Check the GPUI update manifest, download the setup and hand it to NSIS.
+//! Check the GPUI update manifest, download the setup and hand it to Inno Setup.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -120,14 +120,16 @@ pub fn download(info: &UpdateInfo, ctx: &JobContext) -> Result<PathBuf, String> 
 }
 
 pub fn is_installed() -> bool {
-    crate::config::app_root().join("Uninstall.exe").is_file()
+    crate::config::app_root().join("unins000.exe").is_file()
 }
 
 pub fn launch_installer(setup: &Path) -> Result<(), String> {
     // The app runs inside a Windows job, so a child cmd dies when the app exits.
     // Ask WMI to create the delayed installer outside that job.
     let path = setup.display().to_string();
-    let command_line = format!("cmd.exe /C ping -n 3 127.0.0.1 >nul & \"{path}\" /S");
+    let command_line = format!(
+        "cmd.exe /C ping -n 3 127.0.0.1 >nul & \"{path}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+    );
     let escaped = command_line.replace('\'', "''");
     let script = format!(
         "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{escaped}'}}; if ($r.ReturnValue -ne 0) {{ throw \"WMI $($r.ReturnValue)\" }}"

@@ -21,7 +21,7 @@ pub struct Info {
 }
 
 pub fn path() -> Result<PathBuf, String> {
-    let root = crate::config::app_root();
+    let root = crate::config::data_dir();
     let candidates = [
         root.join("tools").join("ytdlp").join(exe_name()),
         root.join("tools").join(exe_name()),

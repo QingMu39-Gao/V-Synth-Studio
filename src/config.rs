@@ -1,4 +1,7 @@
-//! 应用配置，读写 `<程序根>/data/config.json`。
+//! 应用配置与可写数据目录。
+//!
+//! 安装目录只承载二进制与只读资源（`assets/`、`data/resources.json`）。配置、日志、
+//! 缓存、外部组件与模型写入用户数据目录，安装目录只读时也能运行。
 
 use std::fs;
 use std::path::PathBuf;
@@ -46,8 +49,6 @@ pub struct Config {
     #[serde(default)]
     pub convert_options: crate::services::libresvip::Options,
     #[serde(default)]
-    pub seen_announcements: Vec<String>,
-    #[serde(default)]
     pub ignored_update: Option<String>,
 }
 
@@ -58,18 +59,6 @@ impl Config {
         self.ignored_update.as_deref() == Some(version)
     }
 
-    pub fn announcement_seen(&self, id: &str) -> bool {
-        self.seen_announcements.iter().any(|seen| seen == id)
-    }
-
-    pub fn mark_announcement_seen(&mut self, id: &str) {
-        self.seen_announcements.retain(|seen| seen != id);
-        self.seen_announcements.push(id.to_string());
-        if self.seen_announcements.len() > 100 {
-            let excess = self.seen_announcements.len() - 100;
-            self.seen_announcements.drain(..excess);
-        }
-    }
     pub fn load() -> Self {
         let path = config_path();
         let Ok(text) = fs::read_to_string(&path) else {
@@ -97,12 +86,13 @@ pub fn app_root() -> PathBuf {
     root()
 }
 
+/// 可写数据的根：调试构建在仓库 `data/`，发布构建在平台用户数据目录。
 pub fn data_dir() -> PathBuf {
-    app_root().join("data")
+    data_root()
 }
 
 pub fn tools_dir() -> PathBuf {
-    app_root().join("tools")
+    data_dir().join("tools")
 }
 
 pub fn logs_dir() -> PathBuf {
@@ -143,6 +133,41 @@ fn root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+#[cfg(debug_assertions)]
+fn data_root() -> PathBuf {
+    root().join("data")
+}
+
+#[cfg(not(debug_assertions))]
+fn data_root() -> PathBuf {
+    user_data_dir().unwrap_or_else(|| root().join("data"))
+}
+
+#[cfg(not(debug_assertions))]
+fn user_data_dir() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|base| base.join("V-Synth-Studio"))
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("v-synth-studio")
+        })
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| PathBuf::from(home).join(".local").join("share"))
+            })
+            .map(|base| base.join("v-synth-studio"))
+    };
+    base
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,20 +179,6 @@ mod tests {
             extensions_root_for(" D:\\Packs "),
             PathBuf::from("D:\\Packs")
         );
-    }
-
-    #[test]
-    fn seen_announcements_are_deduplicated_and_capped() {
-        let mut config = Config::default();
-        config.mark_announcement_seen("a");
-        config.mark_announcement_seen("a");
-        assert_eq!(config.seen_announcements, vec!["a"]);
-        for index in 0..120 {
-            config.mark_announcement_seen(&format!("id-{index}"));
-        }
-        assert_eq!(config.seen_announcements.len(), 100);
-        assert!(!config.announcement_seen("a"));
-        assert!(config.announcement_seen("id-119"));
     }
 
     #[test]

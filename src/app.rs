@@ -17,7 +17,6 @@ use crate::i18n::{self, Language, Strings};
 use crate::jobs::JobCenter;
 use crate::pages::Page;
 use crate::resources::{Group, Item, Resources};
-use crate::services::announce::{self, Announcement};
 use crate::services::audio::{self, AudioFormat, AudioInfo, AudioOperation};
 use crate::services::bili::{self, Page as VideoPage, ParsedVideo};
 use crate::services::dependencies::{self, Id as DependencyId};
@@ -39,7 +38,7 @@ enum ParsedSource {
     Yt(ytdlp::Info),
 }
 
-/// One y/n row of the conversion options panel.
+/// One on/off row of the conversion options panel; the value is the CLI answer.
 type ToggleRow = (
     &'static str,
     &'static str,
@@ -52,7 +51,7 @@ type ChoiceRow<'a> = (
     &'static str,
     &'static str,
     &'a str,
-    &'static [&'static str],
+    &'a [(&'a str, &'a str)],
     fn(&mut libresvip::Options, &str),
 );
 
@@ -133,7 +132,6 @@ pub struct VSynthApp {
     resource_group: Option<String>,
     webview: Option<Entity<WebView>>,
     webview_error: Option<String>,
-    webview_source: Option<String>,
     pv_ready: bool,
     pv_status: Option<String>,
     pv_pending_lyrics: Option<String>,
@@ -208,9 +206,6 @@ pub struct VSynthApp {
     midi_steps: usize,
     midi_device: MidiDevice,
     midi_language: i64,
-    announcements: Option<Vec<Announcement>>,
-    announce_error: Option<String>,
-    announce_loading: bool,
     update_checking: bool,
     update_info: Option<UpdateInfo>,
     update_prompt: Option<UpdateInfo>,
@@ -245,7 +240,6 @@ impl VSynthApp {
             resource_group: None,
             webview: None,
             webview_error: None,
-            webview_source: None,
             pv_ready: false,
             pv_status: None,
             pv_pending_lyrics: None,
@@ -320,9 +314,6 @@ impl VSynthApp {
             midi_steps: 8,
             midi_device: MidiDevice::Auto,
             midi_language: 4,
-            announcements: None,
-            announce_error: None,
-            announce_loading: false,
             update_checking: false,
             update_info: None,
             update_prompt: None,
@@ -377,11 +368,9 @@ impl VSynthApp {
         }
         let s = self.text();
         let Some(root) = crate::jizura::asset_dir() else {
-            self.webview_source = None;
             self.webview_error = Some(s.jizura_missing.to_string());
             return;
         };
-        self.webview_source = Some(s.custom_protocol.to_string());
         let (pv_sender, pv_receiver) = async_channel::unbounded::<String>();
         let mut builder = wry::WebViewBuilder::new()
             .with_custom_protocol(crate::jizura::SCHEME.into(), move |_, request| {
@@ -589,7 +578,7 @@ impl VSynthApp {
             return;
         }
         self.scanning_tools = true;
-        let root = crate::config::app_root();
+        let root = crate::config::data_dir();
         let s = self.text();
         let job = self
             .job_center
@@ -935,7 +924,7 @@ impl VSynthApp {
                             .justify_end()
                             .flex_wrap()
                             .gap_2()
-                            .child(announce_badge(status_label, color, theme.radius))
+                            .child(status_badge(status_label, color, theme.radius))
                             .children(actions),
                     ),
             );
@@ -1075,25 +1064,26 @@ impl VSynthApp {
         id: &'static str,
         label: &str,
         current: &str,
-        values: &[&'static str],
+        values: &[(&str, &str)],
         apply: fn(&mut libresvip::Options, &str),
     ) -> AnyElement {
-        let mut choices: Vec<String> = values.iter().map(|value| value.to_string()).collect();
-        if !choices.iter().any(|value| value == current) {
-            choices.insert(0, current.to_string());
+        let mut choices: Vec<(&str, &str)> = values.to_vec();
+        if !choices.iter().any(|(value, _)| *value == current) {
+            choices.insert(0, (current, current));
         }
         let buttons = choices
             .into_iter()
-            .map(|value| {
+            .map(|(value, text)| {
                 let selected = value == current;
                 let button_entity = app.clone();
-                let id = SharedString::from(format!("convert-option-{id}-{value}"));
-                let mut button = Button::new(id).label(value.clone()).compact();
+                let button_id = SharedString::from(format!("convert-option-{id}-{value}"));
+                let mut button = Button::new(button_id).label(text.to_string()).compact();
                 button = if selected {
                     button.primary()
                 } else {
                     button.ghost()
                 };
+                let value = value.to_string();
                 button.on_click(move |_, _, cx| {
                     let value = value.clone();
                     button_entity.update(cx, |this, cx| {
@@ -2392,39 +2382,19 @@ impl VSynthApp {
         cx.notify();
     }
 
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let primary = theme.primary;
-        let primary_foreground = theme.primary_foreground;
-        let muted = theme.muted_foreground;
-        let radius = theme.radius;
-
+    fn render_title_bar(&self) -> impl IntoElement {
         TitleBar::new().child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(24.))
-                        .h(px(24.))
-                        .rounded(radius)
-                        .bg(primary)
-                        .text_color(primary_foreground)
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .child("V"),
-                )
+                .child(img("icon.svg").w(px(24.)).h(px(24.)))
                 .child(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("V-Synth-Studio"),
-                )
-                .child(div().text_xs().text_color(muted).child("GPUI preview")),
+                ),
         )
     }
 
@@ -2714,213 +2684,13 @@ impl VSynthApp {
             );
         }
 
-        let mut page =
+        let page =
             v_flex()
                 .size_full()
                 .p_6()
                 .gap_3()
                 .child(page_header(self.page, muted, self.text()));
-        if let Some(source) = self.webview_source.clone() {
-            page = page.child(div().text_xs().text_color(muted).child(source));
-        }
         page.child(toolbar).child(body).into_any_element()
-    }
-
-    pub fn refresh_announcements(&mut self, cx: &mut Context<Self>) {
-        if self.announce_loading {
-            return;
-        }
-        self.announce_loading = true;
-        self.announce_error = None;
-        cx.notify();
-        let (sender, receiver) = async_channel::bounded(1);
-        std::thread::spawn(move || {
-            let _ = sender.send_blocking(announce::fetch());
-        });
-        cx.spawn(async move |this, cx| {
-            let result = receiver.recv().await;
-            let _ = this.update(cx, |this, cx| {
-                this.announce_loading = false;
-                match result {
-                    Ok(Ok(items)) => {
-                        this.announcements = Some(items);
-                        this.announce_error = None;
-                    }
-                    Ok(Err(error)) => this.announce_error = Some(error),
-                    Err(_) => this.announce_error = Some(this.text().announce_failed.to_string()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn mark_announcement_seen(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.config.mark_announcement_seen(id);
-        self.notice = self
-            .config
-            .save()
-            .err()
-            .map(|error| format!("{}：{error}", self.text().announce_read_failed));
-        cx.notify();
-    }
-
-    fn mark_all_announcements_seen(&mut self, cx: &mut Context<Self>) {
-        let Some(items) = self.announcements.clone() else {
-            return;
-        };
-        for item in items {
-            self.config.mark_announcement_seen(&item.id);
-        }
-        self.notice = self
-            .config
-            .save()
-            .err()
-            .map(|error| format!("{}：{error}", self.text().announce_read_failed));
-        cx.notify();
-    }
-
-    fn render_announcements(&self, cx: &mut Context<Self>, limit: usize) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let entity = cx.entity();
-        let s = self.text();
-        let unread = self.announcements.as_ref().is_some_and(|items| {
-            items
-                .iter()
-                .any(|item| !self.config.announcement_seen(&item.id))
-        });
-        let refresh_entity = entity.clone();
-        let all_entity = entity.clone();
-        let mut buttons = h_flex().gap_2().child(
-            Button::new("announce-refresh")
-                .label(s.announce_refresh)
-                .compact()
-                .disabled(self.announce_loading)
-                .on_click(move |_, _, cx| {
-                    refresh_entity.update(cx, |this, cx| this.refresh_announcements(cx));
-                }),
-        );
-        if unread {
-            buttons = buttons.child(
-                Button::new("announce-mark-all")
-                    .label(s.announce_mark_all)
-                    .compact()
-                    .on_click(move |_, _, cx| {
-                        all_entity.update(cx, |this, cx| this.mark_all_announcements_seen(cx));
-                    }),
-            );
-        }
-
-        let body = if self.announce_loading {
-            div()
-                .text_sm()
-                .text_color(muted)
-                .child(s.announce_loading)
-                .into_any_element()
-        } else if let Some(error) = &self.announce_error {
-            div()
-                .text_sm()
-                .text_color(theme.danger)
-                .child(format!("{}：{error}", s.announce_failed))
-                .into_any_element()
-        } else if let Some(items) = &self.announcements {
-            if items.is_empty() {
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(s.announce_empty)
-                    .into_any_element()
-            } else {
-                let mut rows = v_flex().gap_3();
-                for item in items.iter().take(limit) {
-                    let color = match item.level.as_str() {
-                        "warn" => theme.warning,
-                        "critical" => theme.danger,
-                        _ => theme.primary,
-                    };
-                    let level = match item.level.as_str() {
-                        "warn" => s.announce_warn,
-                        "critical" => s.announce_critical,
-                        _ => s.announce_info,
-                    };
-                    let is_unread = !self.config.announcement_seen(&item.id);
-                    let mark_entity = entity.clone();
-                    let id = item.id.clone();
-                    let date = item.date.split(['T', ' ']).next().unwrap_or("");
-                    let mut header = h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(item.title.clone()),
-                        )
-                        .child(announce_badge(level, color, theme.radius));
-                    if !date.is_empty() {
-                        header =
-                            header.child(div().text_xs().text_color(muted).child(date.to_string()));
-                    }
-                    if is_unread {
-                        header = header
-                            .child(announce_badge(
-                                s.announce_unread,
-                                theme.primary,
-                                theme.radius,
-                            ))
-                            .child(
-                                Button::new(SharedString::from(format!(
-                                    "announce-read-{}",
-                                    item.id
-                                )))
-                                .label(s.announce_mark_read)
-                                .compact()
-                                .on_click(move |_, _, cx| {
-                                    mark_entity.update(cx, |this, cx| {
-                                        this.mark_announcement_seen(&id, cx);
-                                    });
-                                }),
-                            );
-                    }
-                    let link = if item.url.is_empty() {
-                        None
-                    } else {
-                        let open_entity = entity.clone();
-                        let url = item.url.clone();
-                        Some(
-                            Button::new(SharedString::from(format!("announce-open-{}", item.id)))
-                                .label(s.announce_open)
-                                .compact()
-                                .on_click(move |_, _, cx| {
-                                    open_entity.update(cx, |this, cx| this.open_resource(&url, cx));
-                                }),
-                        )
-                    };
-                    rows = rows.child(
-                        v_flex()
-                            .gap_1()
-                            .child(header)
-                            .child(div().text_sm().child(item.body.clone()))
-                            .children(link),
-                    );
-                }
-                rows.into_any_element()
-            }
-        } else {
-            div()
-                .text_sm()
-                .text_color(muted)
-                .child(s.announce_none_yet)
-                .into_any_element()
-        };
-
-        GroupBox::new()
-            .id("announcements")
-            .outline()
-            .title(s.announcements)
-            .child(v_flex().gap_3().child(buttons).child(body))
-            .into_any_element()
     }
 
     pub fn check_updates(&mut self, at_startup: bool, cx: &mut Context<Self>) {
@@ -3285,20 +3055,14 @@ impl VSynthApp {
     }
 
     fn render_dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let announcements = self.render_announcements(cx, 5);
         let jobs = self.job_center.read(cx).snapshots().to_vec();
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let border = theme.border;
         let entity = cx.entity();
         let s = self.text();
 
         let svsep_status = svsep::status();
         let midi_status = midi::status();
-        let dependencies_ready = ALL_DEPENDENCIES
-            .iter()
-            .filter(|id| self.dependency_status(**id).ready)
-            .count();
         let packs_group = GroupBox::new()
             .id("dashboard-packs")
             .outline()
@@ -3344,53 +3108,6 @@ impl VSynthApp {
         v_flex()
             .gap_4()
             .child(page_header(self.page, muted, self.text()))
-            .child(announcements)
-            .child(
-                GroupBox::new()
-                    .id("dashboard-runtime")
-                    .outline()
-                    .title(s.runtime)
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(info_row(
-                                s.version,
-                                env!("CARGO_PKG_VERSION").to_string(),
-                                muted,
-                                border,
-                            ))
-                            .child(info_row(
-                                s.platform,
-                                format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),
-                                muted,
-                                border,
-                            ))
-                            .child(info_row(
-                                s.config_file,
-                                config_path_display(),
-                                muted,
-                                border,
-                            ))
-                            .child(info_row(
-                                s.theme,
-                                theme_label(self.config.theme, s).to_string(),
-                                muted,
-                                border,
-                            ))
-                            .child(info_row(
-                                s.framework,
-                                "gpui-kit 0.8".to_string(),
-                                muted,
-                                border,
-                            ))
-                            .child(info_row(
-                                s.dependencies,
-                                format!("{dependencies_ready}/6 {}", s.ready),
-                                muted,
-                                border,
-                            )),
-                    ),
-            )
             .child(jobs_element)
             .child(packs_group)
             .child(
@@ -4356,13 +4073,7 @@ impl VSynthApp {
                         )
                         .children(info.duration.map(|duration| {
                             meta_text(s.video_duration, format_duration(duration), muted)
-                        }))
-                        .child(meta_text(s.video_source, "yt-dlp".to_string(), muted)),
-                )
-                .children(
-                    info.webpage_url
-                        .as_ref()
-                        .map(|url| div().text_xs().text_color(muted).child(url.clone())),
+                        })),
                 )
                 .child(download_button)
                 .child(div().text_xs().text_color(muted).child(s.video_output_hint))
@@ -5553,76 +5264,79 @@ impl VSynthApp {
         let toggles: &[ToggleRow] = &[
             (
                 "volume",
-                "导入音量包络",
+                s.convert_opt_volume_envelope,
                 yes_no(options.volume_envelope),
                 |o, v| o.volume_envelope = v == "y",
             ),
             (
                 "dynamics",
-                "导入力度包络",
+                s.convert_opt_dynamics_envelope,
                 yes_no(options.dynamics_envelope),
                 |o, v| o.dynamics_envelope = v == "y",
             ),
             (
                 "pitch-curve",
-                "导入音高曲线",
+                s.convert_opt_pitch_curve,
                 yes_no(options.pitch_curve),
                 |o, v| o.pitch_curve = v == "y",
             ),
             (
                 "accompaniment",
-                "导入伴奏轨",
+                s.convert_opt_accompaniment,
                 yes_no(options.accompaniment),
                 |o, v| o.accompaniment = v == "y",
             ),
             (
                 "gender",
-                "导入性别包络",
+                s.convert_opt_gender_envelope,
                 yes_no(options.gender_envelope),
                 |o, v| o.gender_envelope = v == "y",
             ),
             (
                 "breath-envelope",
-                "导入气声包络",
+                s.convert_opt_breath_envelope,
                 yes_no(options.breath_envelope),
                 |o, v| o.breath_envelope = v == "y",
             ),
             (
                 "follow-pitch",
-                "遵循即时音高模式设置",
+                s.convert_opt_follow_pitch_mode,
                 yes_no(options.follow_pitch_mode),
                 |o, v| o.follow_pitch_mode = v == "y",
             ),
             (
                 "transpose",
-                "音高变调",
+                s.convert_opt_transpose,
                 yes_no(options.transpose),
                 |o, v| o.transpose = v == "y",
             ),
-            ("scale", "工程缩放", yes_no(options.scale), |o, v| {
-                o.scale = v == "y"
-            }),
+            (
+                "scale",
+                s.convert_opt_scale,
+                yes_no(options.scale),
+                |o, v| o.scale = v == "y",
+            ),
             (
                 "lyrics-pron",
-                "歌词发音转换",
+                s.convert_opt_lyrics_pron,
                 yes_no(options.lyrics_pron),
                 |o, v| o.lyrics_pron = v == "y",
             ),
             (
                 "remove-short",
-                "移除短的无声间隙",
+                s.convert_opt_remove_short,
                 yes_no(options.remove_short),
                 |o, v| o.remove_short = v == "y",
             ),
             (
                 "replace-lyrics",
-                "替换歌词",
+                s.convert_opt_replace_lyrics,
                 yes_no(options.replace_lyrics),
                 |o, v| o.replace_lyrics = v == "y",
             ),
             (
                 "pretty-xml",
-                "美化XML",
+                s.convert_opt_pretty_xml,
                 yes_no(options.pretty_xml),
                 |o, v| o.pretty_xml = v == "y",
             ),
@@ -5630,46 +5344,65 @@ impl VSynthApp {
         let choices: &[ChoiceRow<'_>] = &[
             (
                 "pitch-mode",
-                "音高信息输入模式",
+                s.convert_opt_pitch_mode,
                 options.pitch_mode.as_str(),
-                &["full", "vibrato", "plain"],
+                &[
+                    ("full", s.convert_pitch_full),
+                    ("vibrato", s.convert_pitch_vibrato),
+                    ("plain", s.convert_pitch_plain),
+                ],
                 |o, v| o.pitch_mode = v.to_string(),
             ),
             (
                 "breath-note",
-                "换气音符处理方式",
+                s.convert_opt_breath_note,
                 options.breath_note.as_str(),
-                &["ignore", "keep", "convert"],
+                &[
+                    ("ignore", s.convert_breath_ignore),
+                    ("keep", s.convert_breath_keep),
+                    ("convert", s.convert_breath_convert),
+                ],
                 |o, v| o.breath_note = v.to_string(),
             ),
             (
                 "note-group",
-                "音符组导入方式",
+                s.convert_opt_note_group,
                 options.note_group.as_str(),
-                &["split", "merge"],
+                &[
+                    ("split", s.convert_group_split),
+                    ("merge", s.convert_group_merge),
+                ],
                 |o, v| o.note_group = v.to_string(),
             ),
             (
                 "scale-factor",
-                "缩放系数",
+                s.convert_opt_scale_factor,
                 options.scale_factor.as_str(),
                 &[
-                    "1/1", "2/1", "1/2", "5/3", "3/2", "6/5", "4/5", "3/5", "3/4",
+                    ("1/1", "1/1"),
+                    ("2/1", "2/1"),
+                    ("1/2", "1/2"),
+                    ("5/3", "5/3"),
+                    ("3/2", "3/2"),
+                    ("6/5", "6/5"),
+                    ("4/5", "4/5"),
+                    ("3/5", "3/5"),
+                    ("3/4", "3/4"),
                 ],
                 |o, v| o.scale_factor = v.to_string(),
             ),
             (
                 "vsqx-version",
-                "VSQX文件版本",
+                s.convert_opt_vsqx_version,
                 options.vsqx_version.as_str(),
-                &["3", "4"],
+                &[("3", "3"), ("4", "4")],
                 |o, v| o.vsqx_version = v.to_string(),
             ),
             (
                 "language",
-                "默认语言",
+                s.convert_opt_language,
                 options.language.as_str(),
-                &["0", "1", "2", "3", "4"],
+                &[("0", "0"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4")],
                 |o, v| o.language = v.to_string(),
             ),
         ];
@@ -5680,7 +5413,7 @@ impl VSynthApp {
                 id,
                 label,
                 current,
-                &["y", "n"],
+                &[("y", s.convert_on), ("n", s.convert_off)],
                 *apply,
             ));
         }
@@ -5700,7 +5433,7 @@ impl VSynthApp {
             .gap_2()
             .items_center()
             .flex_wrap()
-            .child(div().text_sm().w(px(180.)).child("音高变化量"))
+            .child(div().text_sm().w(px(180.)).child(s.convert_opt_semitones))
             .child(
                 Button::new("convert-semitones-minus")
                     .label("−")
@@ -5937,7 +5670,6 @@ impl VSynthApp {
     }
 
     fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let announcements = self.render_announcements(cx, usize::MAX);
         let updates = self.render_updates(cx);
         let dependencies_panel = self.render_dependencies(&ALL_DEPENDENCIES, cx, true);
         let (muted, border) = {
@@ -6083,7 +5815,6 @@ impl VSynthApp {
                                 s,
                             ))
                             .child(path_field(s.ext_dir, &self.ext_input, s.ext_hint, muted, s))
-                            .child(info_row(s.tools_dir, tools_dir_display(), muted, border))
                             .child(
                                 h_flex()
                                     .items_center()
@@ -6105,7 +5836,6 @@ impl VSynthApp {
                     ),
             )
             .child(directories_group)
-            .child(announcements)
             .child(updates)
             .child(dependencies_panel)
             .child(
@@ -6114,22 +5844,11 @@ impl VSynthApp {
                     .outline()
                     .title(s.config)
                     .child(
-                        v_flex()
-                            .gap_1()
-                            .child(info_row(s.file, config_path_display(), muted, border))
-                            .child(info_row(
-                                s.current_theme,
-                                theme_label(self.config.theme, s).to_string(),
-                                muted,
-                                border,
-                            ))
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(div().text_xs().text_color(muted).child(s.language))
-                                    .child(h_flex().gap_2().children(language_buttons)),
-                            ),
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_xs().text_color(muted).child(s.language))
+                            .child(h_flex().gap_2().children(language_buttons)),
                     ),
             )
             .child(
@@ -6181,32 +5900,12 @@ impl VSynthApp {
                                 border,
                             ))
                             .child(info_row(
-                                s.runtime,
-                                format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),
-                                muted,
-                                border,
-                            ))
-                            .child(info_row(
                                 s.license,
                                 "GPL-3.0-only".to_string(),
                                 muted,
                                 border,
                             ))
-                            .child(info_row(s.author, "QingMu39".to_string(), muted, border))
-                            .child(
-                                div()
-                                    .pt_2()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(s.third_party),
-                            )
-                            .child(bullet_line("LibreSVIP 2.9.2 · Apache-2.0"))
-                            .child(bullet_line("FFmpeg · LGPL / GPL（随平台不同）"))
-                            .child(bullet_line("yt-dlp · Unlicense"))
-                            .child(bullet_line("JIZURA v0.10.1 · MIT"))
-                            .child(bullet_line("ONNX Runtime / ort · MIT"))
-                            .child(bullet_line("gpui-kit 0.8 / GPUI · Apache-2.0"))
-                            .child(div().text_xs().text_color(muted).child(s.third_party_full)),
+                            .child(info_row(s.author, "QingMu39".to_string(), muted, border)),
                     ),
             )
     }
@@ -6375,7 +6074,7 @@ impl Render for VSynthApp {
             .size_full()
             .bg(background)
             .text_color(foreground)
-            .child(self.render_title_bar(cx))
+            .child(self.render_title_bar())
             .child(
                 div()
                     .flex()
@@ -6581,7 +6280,7 @@ fn release_notes(changelog: &str, empty: &'static str) -> Vec<String> {
         .collect()
 }
 
-fn announce_badge(label: &'static str, color: Hsla, radius: Pixels) -> impl IntoElement {
+fn status_badge(label: &'static str, color: Hsla, radius: Pixels) -> impl IntoElement {
     div()
         .px_2()
         .py_1()
@@ -6855,24 +6554,6 @@ fn info_row(label: &'static str, value: String, muted: Hsla, border: Hsla) -> im
         .child(div().text_sm().child(value))
 }
 
-fn bullet_line(text: &'static str) -> impl IntoElement {
-    div().text_sm().child(format!("• {text}"))
-}
-
-fn config_path_display() -> String {
-    let path = crate::config::config_path();
-    path.strip_prefix(crate::config::data_dir())
-        .map(|relative| format!("data/{}", relative.display()))
-        .unwrap_or_else(|_| path.display().to_string())
-}
-
-fn tools_dir_display() -> String {
-    let path = crate::config::tools_dir();
-    path.strip_prefix(crate::config::app_root())
-        .map(|relative| relative.display().to_string())
-        .unwrap_or_else(|_| path.display().to_string())
-}
-
 fn path_field(
     label: &'static str,
     input: &Entity<InputState>,
@@ -7011,15 +6692,8 @@ fn resource_card(
         })
         .collect::<Vec<_>>();
 
-    let mut card = v_flex()
-        .w(px(340.))
-        .flex_none()
+    let mut body = v_flex()
         .gap_2()
-        .p_4()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
         .child(head)
         .child(
             div()
@@ -7030,7 +6704,7 @@ fn resource_card(
         .child(h_flex().flex_wrap().gap_1().children(tags));
 
     if !item.region.is_empty() || !item.cost.is_empty() {
-        card = card.child(
+        body = body.child(
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
@@ -7038,36 +6712,36 @@ fn resource_card(
         );
     }
     if !item.desc.is_empty() {
-        card = card.child(
+        body = body.child(
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(truncate(&item.desc, 150)),
+                .child(truncate(&item.desc, 100)),
         );
     }
     if !item.tip.is_empty() {
-        card = card.child(
+        body = body.child(
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(truncate(&item.tip, 90)),
-        );
-    }
-    if let Some(checked_at) = item
-        .verified
-        .as_ref()
-        .map(|verified| verified.checked_at.as_str())
-        .filter(|checked_at| !checked_at.is_empty())
-    {
-        card = card.child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(format!("{}: {checked_at}", s.checked)),
+                .child(truncate(&item.tip, 50)),
         );
     }
 
-    card.child(h_flex().child(open)).into_any_element()
+    v_flex()
+        .w(px(340.))
+        .h(px(300.))
+        .flex_none()
+        .gap_2()
+        .p_4()
+        .overflow_hidden()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .child(v_flex().flex_1().overflow_hidden().child(body))
+        .child(h_flex().child(open))
+        .into_any_element()
 }
 
 fn resource_matches(item: &Item, query: &str) -> bool {
@@ -7323,7 +6997,7 @@ fn pack_row(
             h_flex()
                 .items_center()
                 .gap_2()
-                .child(announce_badge(
+                .child(status_badge(
                     if ready { s.ready } else { s.missing },
                     color,
                     theme.radius,

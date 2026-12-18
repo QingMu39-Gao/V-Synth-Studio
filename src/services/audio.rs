@@ -70,7 +70,7 @@ pub struct AudioInfo {
 }
 
 pub fn ffmpeg_path() -> Result<PathBuf, String> {
-    let root = crate::config::app_root();
+    let root = crate::config::data_dir();
     let exe = if cfg!(windows) {
         "ffmpeg.exe"
     } else {

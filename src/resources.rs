@@ -60,8 +60,6 @@ pub struct Verified {
     #[serde(default)]
     pub status: Option<i32>,
     #[serde(default)]
-    pub checked_at: String,
-    #[serde(default)]
     pub verdict: String,
 }
 
